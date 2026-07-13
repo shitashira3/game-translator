@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>iPhone Real-time Game Translator</title>
+    <!-- โหลดคลังแกะตัวอักษรฟรี -->
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <style>
+        body { font-family: -apple-system, sans-serif; text-align: center; background: #222; color: white; padding: 20px; }
+        video, canvas { display: none; } /* ซ่อนตัวประมวลผลไว้เบื้องหลัง */
+        #pipVideo { display: block; width: 320px; height: 100px; background: rgba(0,0,0,0.7); margin: 20px auto; border-radius: 10px; }
+        button { padding: 15px 30px; font-size: 18px; border-radius: 8px; border: none; background: #007AFF; color: white; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <h2>ระบบแปลเกมเรียลไทม์ส่วนตัว (ฟรี)</h2>
+    <p>1. กดปุ่มเริ่มแชร์จอ -> 2. กดปุ่มลอยหน้าต่าง -> 3. เปิดเกมเล่นได้เลย</p>
+    
+    <button id="startBtn">1. เริ่มระบบจับภาพจอ</button>
+    <button id="pipBtn" style="display:none;">2. เปิดหน้าต่างลอยเหนือเกม</button>
+
+    <!-- วิดีโอหลักที่รับภาพหน้าจอ iPhone -->
+    <video id="srcVideo" autoplay playsinline></video>
+    <!-- แคนวาสสำหรับตัดเฉพาะกรอบข้อความมาสแกน -->
+    <canvas id="captureCanvas"></canvas>
+    <!-- วิดีโอปลายทางที่จะแปลงข้อความไทยเป็นวิดีโอลอยเหนือจอเกม (PiP) -->
+    <video id="pipVideo" autoplay playsinline></video>
+
+    <script>
+        const startBtn = document.getElementById('startBtn');
+        const pipBtn = document.getElementById('pipBtn');
+        const srcVideo = document.getElementById('srcVideo');
+        const pipVideo = document.getElementById('pipVideo');
+        const canvas = document.getElementById('captureCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        let canvasStream;
+        let lastText = "";
+
+        // ขั้นตอนที่ 1: ขอสิทธิ์แชร์หน้าจอ iPhone เข้ามาใน Safari
+        startBtn.addEventListener('click', async () => {
+            try {
+                const stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: 1280, height: 720 } });
+                srcVideo.srcObject = stream;
+                startBtn.style.display = 'none';
+                pipBtn.style.display = 'inline-block';
+                
+                // เริ่มระบบลูปสแกนจอทุก ๆ 1.5 วินาที
+                setInterval(processScreen, 1500);
+                setupPiPStream();
+            } catch (err) {
+                alert("กรุณาอนุญาตการแชร์หน้าจอ: " + err);
+            }
+        });
+
+        // เตรียมสร้างสตรีมข้อความไทยเพื่อทำเป็นหน้าต่างลอย (PiP)
+        function setupPiPStream() {
+            // สร้าง Canvas ตัวที่สองเพื่อวาดข้อความไทยดิบๆ ลงไป
+            const textCanvas = document.createElement('canvas');
+            textCanvas.width = 400;
+            textCanvas.height = 120;
+            const tCtx = textCanvas.getContext('2d');
+
+            // ฟังก์ชันคอยอัปเดตข้อความไทยลงแคนวาสลอย
+            window.updateOverlayText = (text) => {
+                tCtx.fillStyle = 'rgba(0, 0, 0, 0.75)'; // พื้นหลังดำโปร่งแสง 75%
+                tCtx.fillRect(0, 0, 400, 120);
+                tCtx.fillStyle = '#FFFFFF'; // ตัวอักษรสีขาว
+                tCtx.font = 'bold 20px -apple-system';
+                tCtx.textAlign = 'center';
+                // วาดข้อความ (ฟังก์ชันตัดคำสามารถเขียนเพิ่มตรงนี้ได้)
+                tCtx.fillText(text, 200, 65);
+            };
+            
+            updateOverlayText("ระบบพร้อมทำงาน... กรุณากดปุ่มเปิดหน้าต่างลอย");
+            canvasStream = textCanvas.captureStream(10); // แปลงหน้าจอข้อความเป็นวิดีโอ 10fps
+            pipVideo.srcObject = canvasStream;
+        }
+
+        // ขั้นตอนที่ 2: สั่งให้หน้าต่างข้อความไทย กลายเป็นหน้าต่างลอย (Picture-in-Picture)
+        pipBtn.addEventListener('click', async () => {
+            try {
+                if (document.pictureInPictureEnabled) {
+                    await pipVideo.requestPictureInPicture();
+                } else {
+                    alert("เบราว์เซอร์นี้ไม่รองรับหน้าต่างลอย PIP");
+                }
+            } catch (err) {
+                alert("เกิดข้อผิดพลาดในการเปิดหน้าต่างลอย: " + err);
+            }
+        });
+
+        // ขั้นตอนที่ 3: ระบบวนลูป ตัดภาพเฉพาะส่วน -> แกะคำอังกฤษ -> แปลไทย
+        async function processScreen() {
+            if (srcVideo.readyState === srcVideo.HAVE_ENOUGH_DATA) {
+                // ตั้งขนาดแคนวาสดักจับ
+                canvas.width = srcVideo.videoWidth;
+                canvas.height = srcVideo.videoHeight;
+                
+                // วาดภาพหน้าจอสดลงแคนวาส
+                ctx.drawImage(srcVideo, 0, 0, canvas.width, canvas.height);
+                
+                // (น้าสามารถปรับโค้ดตรงนี้ให้ตัดภาพเฉพาะพิกเซลช่วงกรอบข้อความในเกมได้ เพื่อความแม่นยำ)
+                const dataURL = canvas.toDataURL('image/png');
+
+                // ส่งไปให้ Tesseract.js แกะตัวอักษรภาษาอังกฤษ
+                Tesseract.recognize(dataURL, 'eng').then(async ({ data: { text } }) => {
+                    let cleanedText = text.trim().replace(/\n/g, " ");
+                    
+                    if (cleanedText && cleanedText !== lastText) {
+                        lastText = cleanedText;
+                        
+                        // ส่งไปแปลภาษาผ่าน API ฟรี (ตัวอย่างใช้ MyMemory API หรือเปลี่ยนเป็นของ Google ได้ครับ)
+                        const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(cleanedText)}&langpair=en|th`);
+                        const data = await res.json();
+                        let thaiText = data.responseData.translatedText;
+                        
+                        // ส่งคำแปลไทยไปอัปเดตบนหน้าต่างลอย PiP แบบเรียลไทม์
+                        window.updateOverlayText(thaiText);
+                    }
+                });
+            }
+        }
+    </script>
+</body>
+</html>
